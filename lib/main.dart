@@ -41,6 +41,7 @@ class PantallaPrincipal extends StatefulWidget {
 
 class _PantallaPrincipalState extends State<PantallaPrincipal> {
   static const int _ventana = 6;
+  static const int _lote = 300; // tamaño de tanda al borrar
 
   CardSwiperController _controlador = CardSwiperController();
 
@@ -50,6 +51,7 @@ class _PantallaPrincipalState extends State<PantallaPrincipal> {
   bool _cargando = true;
   bool _sinPermiso = false;
   bool _ocupado = false;
+  String? _progresoBorrado;
 
   Medio _medio = Medio.imagen;
   Seccion _seccion = Seccion.revisar;
@@ -288,17 +290,29 @@ class _PantallaPrincipalState extends State<PantallaPrincipal> {
   }
 
   Future<void> _borrarMarcadas(Medio m) async {
-    final ids = _borrar[m]!;
-    if (ids.isEmpty) return;
+    final idsValidos = _todas
+        .where((a) => _esDelMedio(a, m) && _borrar[m]!.contains(a.id))
+        .map((a) => a.id)
+        .toList();
+
+    if (idsValidos.isEmpty) {
+      _borrar[m]!.clear();
+      await _guardarEstado();
+      if (mounted) setState(() {});
+      return;
+    }
 
     final tipo = m == Medio.video ? 'video(s)' : 'imagen(es)';
+    final totalTandas = (idsValidos.length / _lote).ceil();
 
     final confirmar = await showDialog<bool>(
       context: context,
       builder: (ctx) => AlertDialog(
         title: const Text('Borrar archivos'),
         content: Text(
-          'Vas a borrar ${ids.length} $tipo de tu teléfono.\n\n'
+          'Vas a borrar ${idsValidos.length} $tipo de tu teléfono.\n\n'
+          '${totalTandas > 1 ? 'Por ser muchos, se hace en $totalTandas tandas: '
+              'Android te va a pedir confirmar una vez por tanda.\n\n' : ''}'
           'Android te va a pedir una confirmación final.',
         ),
         actions: [
@@ -316,24 +330,58 @@ class _PantallaPrincipalState extends State<PantallaPrincipal> {
 
     if (confirmar != true) return;
 
-    setState(() => _ocupado = true);
+    setState(() {
+      _ocupado = true;
+      _progresoBorrado = 'Preparando…';
+    });
 
-    final borrados = await PhotoManager.editor.deleteWithIds(ids.toList());
+    final List<String> borradosTotal = [];
+    bool cortado = false;
 
-    _borrar[m]!.removeAll(borrados);
+    for (var i = 0; i < idsValidos.length; i += _lote) {
+      final fin = (i + _lote) > idsValidos.length ? idsValidos.length : i + _lote;
+      final chunk = idsValidos.sublist(i, fin);
+
+      if (mounted) {
+        setState(() {
+          _progresoBorrado = 'Borrando $fin de ${idsValidos.length}…';
+        });
+      }
+
+      List<String> res;
+      try {
+        res = await PhotoManager.editor.deleteWithIds(chunk).timeout(
+          const Duration(seconds: 300),
+          onTimeout: () => <String>[],
+        );
+      } catch (_) {
+        res = <String>[];
+      }
+
+      borradosTotal.addAll(res);
+
+      if (res.isEmpty) {
+        cortado = true;
+        break;
+      }
+    }
+
+    _borrar[m]!.removeAll(borradosTotal);
     await _guardarEstado();
 
     if (!mounted) return;
-    setState(() => _ocupado = false);
+    setState(() {
+      _ocupado = false;
+      _progresoBorrado = null;
+    });
+
+    final mensaje = borradosTotal.isEmpty
+        ? 'No se borró ningún archivo.'
+        : 'Se borraron ${borradosTotal.length} archivo(s).'
+            '${cortado && borradosTotal.isNotEmpty ? ' Se detuvo antes de terminar; podés volver a tocar Borrar para seguir.' : ''}';
 
     ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(
-        content: Text(
-          borrados.isEmpty
-              ? 'No se borró ningún archivo.'
-              : 'Se borraron ${borrados.length} archivo(s).',
-        ),
-      ),
+      SnackBar(content: Text(mensaje)),
     );
 
     await _cargarTodo();
@@ -456,7 +504,21 @@ class _PantallaPrincipalState extends State<PantallaPrincipal> {
 
   Widget _cuerpo() {
     if (_cargando || _ocupado) {
-      return const Center(child: CircularProgressIndicator());
+      return Center(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            const CircularProgressIndicator(),
+            if (_progresoBorrado != null) ...[
+              const SizedBox(height: 16),
+              Text(
+                _progresoBorrado!,
+                style: const TextStyle(color: Colors.white70),
+              ),
+            ],
+          ],
+        ),
+      );
     }
     if (_sinPermiso) {
       return Center(
