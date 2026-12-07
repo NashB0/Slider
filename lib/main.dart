@@ -338,11 +338,13 @@ class _PantallaPrincipalState extends State<PantallaPrincipal> {
     if (frase(['favorito', 'favorita', 'destac', 'estrella'])) {
       return Accion.favorito;
     }
-    if (frase(['guardar', 'guarda', 'guardá', 'conservar']) ||
+    if (frase(['guardar', 'guardá', 'guarda', 'uardar', 'conservar',
+          'mantener', 'manten', 'quedar', 'quedate']) ||
         palabra(['sí', 'si', 'dale'])) {
       return Accion.guardar;
     }
-    if (frase(['eliminar', 'elimina', 'eliminá', 'borrar', 'borra', 'borrá']) ||
+    if (frase(['eliminar', 'elimina', 'eliminá', 'borrar', 'borra', 'borrá',
+          'quitar', 'quita', 'sacar', 'saca']) ||
         palabra(['no', 'basura'])) {
       return Accion.eliminar;
     }
@@ -804,7 +806,7 @@ class _PantallaPrincipalState extends State<PantallaPrincipal> {
                 SizedBox(width: 8),
                 Expanded(
                   child: Text(
-                    'Escuchando… "guardar", "eliminar", "favorito", "ampliar", "cortar"',
+                    'Escuchando… "guardar/mantener/sí", "eliminar/quitar/no", "favorito", "ampliar", "cortar"',
                     style: TextStyle(color: Colors.amber, fontSize: 12),
                   ),
                 ),
@@ -1179,7 +1181,7 @@ class _TutorialSliderState extends State<TutorialSlider> {
       icono: Icons.swipe,
       titulo: '¡Bienvenido a Slider!',
       texto:
-          'Revisá tu galería como en Tinder: una foto o video por vez, y decidís qué hacer con cada uno.',
+          'Revisá tu galería deslizando: una foto o video por vez, y decidís rápido qué hacer con cada uno.',
     ),
     _Slide(
       icono: Icons.gesture,
