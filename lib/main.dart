@@ -55,8 +55,10 @@ class _PantallaPrincipalState extends State<PantallaPrincipal> {
   // ----- Voz -----
   final SpeechToText _speech = SpeechToText();
   bool _vozActiva = false;
-  bool _comandoEnCurso = false;
   String? _localeId;
+  String _ultimoProcesado = '';
+  Accion? _ultimaAccion;
+  DateTime _ultimaHora = DateTime.fromMillisecondsSinceEpoch(0);
 
   bool _cargando = true;
   bool _sinPermiso = false;
@@ -239,7 +241,9 @@ class _PantallaPrincipalState extends State<PantallaPrincipal> {
     }
     final ok = await _speech.initialize(
       onStatus: _onEstadoVoz,
-      onError: (e) {},
+      onError: (e) {
+        // reintenta en silencio; si falla seguido, el usuario puede apagar
+      },
     );
     if (!ok) {
       if (mounted) {
@@ -276,12 +280,13 @@ class _PantallaPrincipalState extends State<PantallaPrincipal> {
   Future<void> _empezarEscucha() async {
     if (!_vozActiva || !mounted) return;
     if (_speech.isListening) return;
+    _ultimoProcesado = '';
     try {
       await _speech.listen(
         onResult: _onResultadoVoz,
         localeId: _localeId,
-        listenFor: const Duration(seconds: 30),
-        pauseFor: const Duration(seconds: 4),
+        listenFor: const Duration(minutes: 5),
+        pauseFor: const Duration(seconds: 8),
         listenOptions: SpeechListenOptions(
           partialResults: true,
           cancelOnError: true,
@@ -289,31 +294,50 @@ class _PantallaPrincipalState extends State<PantallaPrincipal> {
         ),
       );
     } catch (_) {
+      // si falla el arranque, reintenta en un momento
       if (_vozActiva) {
-        Future.delayed(const Duration(milliseconds: 600), _empezarEscucha);
+        Future.delayed(const Duration(milliseconds: 500), _empezarEscucha);
       }
     }
   }
 
   void _onEstadoVoz(String estado) {
-    if ((estado == 'done' || estado == 'notListening') &&
-        _vozActiva &&
-        !_comandoEnCurso) {
-      Future.delayed(const Duration(milliseconds: 300), _empezarEscucha);
+    // Cuando la sesión termina sola, la reanudamos (no frenamos por comando).
+    if ((estado == 'done' || estado == 'notListening') && _vozActiva) {
+      Future.delayed(const Duration(milliseconds: 200), _empezarEscucha);
     }
   }
 
   void _onResultadoVoz(SpeechRecognitionResult r) {
-    if (_comandoEnCurso || !_vozActiva) return;
-    final accion = _interpretar(r.recognizedWords);
-    if (accion == null) return;
-    _comandoEnCurso = true;
-    _speech.stop();
-    _aplicarAccion(accion);
-    _comandoEnCurso = false;
-    if (_vozActiva && accion != Accion.cortar) {
-      Future.delayed(const Duration(milliseconds: 500), _empezarEscucha);
+    if (!_vozActiva) return;
+    final texto = r.recognizedWords.toLowerCase().trim();
+    if (texto.isEmpty) return;
+
+    // Solo miramos la parte NUEVA respecto a lo ya procesado en esta sesión,
+    // así podemos encadenar comandos sin frenar el micrófono.
+    String nuevo;
+    if (_ultimoProcesado.isNotEmpty && texto.startsWith(_ultimoProcesado)) {
+      nuevo = texto.substring(_ultimoProcesado.length);
+    } else {
+      nuevo = texto;
     }
+
+    final accion = _interpretar(nuevo);
+    if (accion == null) {
+      if (r.finalResult) _ultimoProcesado = '';
+      return;
+    }
+
+    // Anti-doble: ignora el mismo comando repetido en menos de 1 segundo.
+    final ahora = DateTime.now();
+    if (_ultimaAccion == accion &&
+        ahora.difference(_ultimaHora).inMilliseconds < 1000) {
+      return;
+    }
+    _ultimaAccion = accion;
+    _ultimaHora = ahora;
+    _ultimoProcesado = texto;
+    _aplicarAccion(accion);
   }
 
   Accion? _interpretar(String texto) {
@@ -356,6 +380,7 @@ class _PantallaPrincipalState extends State<PantallaPrincipal> {
       _detenerVoz();
       return;
     }
+    // Comandos de revisión: solo en la pila con pendientes
     if (_seccion != Seccion.revisar || _pendientes.isEmpty) return;
     switch (a) {
       case Accion.guardar:
@@ -694,6 +719,7 @@ class _PantallaPrincipalState extends State<PantallaPrincipal> {
           Text('$cantidad', style: const TextStyle(color: Colors.white54)),
       onTap: () {
         final cambioMedio = _medio != m;
+        // Si salimos de la pantalla de revisión, apagamos la voz
         if (s != Seccion.revisar && _vozActiva) {
           _detenerVoz();
         }
@@ -806,7 +832,7 @@ class _PantallaPrincipalState extends State<PantallaPrincipal> {
                 SizedBox(width: 8),
                 Expanded(
                   child: Text(
-                    'Escuchando… "guardar/mantener/sí", "eliminar/quitar/no", "favorito", "ampliar", "cortar"',
+                    'Escuchando… "guardar", "eliminar", "favorito", "ampliar", "cortar"',
                     style: TextStyle(color: Colors.amber, fontSize: 12),
                   ),
                 ),
